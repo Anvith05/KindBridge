@@ -6,7 +6,7 @@
  * app — is identical, so both hosts run the exact same routes.
  *
  * The boot promise is cached in module scope. Vercel keeps an instance warm
- * between invocations, so a burst of requests shares one Mongo connection and
+ * between invocations, so a burst of requests shares one Supabase client and
  * one Express app, and a cold start pays the cost once.
  */
 import { createApp } from './app.js';
@@ -18,7 +18,10 @@ let booting = null;
 
 /** Strip credentials before an error reaches a log line or an HTTP response. */
 export function redact(value) {
-  return String(value ?? '').replace(/mongodb(\+srv)?:\/\/\S+/gi, 'mongodb://<redacted>');
+  return String(value ?? '')
+    .replace(/mongodb(\+srv)?:\/\/\S+/gi, 'mongodb://<redacted>')
+    .replace(/sb_secret_[A-Za-z0-9_-]+/g, 'sb_secret_<redacted>')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+/g, '<jwt redacted>');
 }
 
 async function boot() {
@@ -29,13 +32,14 @@ async function boot() {
       await seedDemoData(repo, { quiet: kind === 'memory' });
     } catch (error) {
       // Two instances cold-starting at once can race the seed. One wins the
-      // unique email index, the other gets E11000 — that is still success.
-      if (error?.code !== 11000) throw error;
-      console.warn('[seed] another instance seeded first (E11000), continuing');
+      // unique email index, the other gets the duplicate-key error (E11000 on
+      // Mongo, 23505 on Postgres) — that is still success.
+      if (error?.code !== 11000 && error?.code !== '23505') throw error;
+      console.warn('[seed] another instance seeded first (duplicate key), continuing');
     }
   }
 
-  return { repo, kind, app: createApp({ repo }) };
+  return { repo, kind, app: createApp({ repo, kind }) };
 }
 
 /**

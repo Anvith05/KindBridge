@@ -26,8 +26,9 @@ npm run dev               # http://localhost:3000
 
 ### Demo accounts
 
-With no `MONGODB_URI` the API runs an in-memory store and seeds these accounts
-on boot:
+With no database configured the API runs an in-memory store and seeds these
+accounts on boot; with Supabase configured it seeds them into Postgres instead
+(the seed is a no-op once the admin account exists):
 
 | Role | Email | Password |
 | --- | --- | --- |
@@ -43,17 +44,44 @@ requests, so every dashboard has something in it on first load.
 
 ## Storage
 
-| `MONGODB_URI` | Behaviour |
+| `SUPABASE_URL` + `SUPABASE_SERVICE_KEY` | Behaviour |
 | --- | --- |
-| empty | In-memory store. Zero setup, resets on restart. Used for demos and the test suite. |
-| set | MongoDB via Mongoose. Use Atlas (or any MongoDB) in production. |
+| either empty | In-memory store. Zero setup, resets on restart. Used for demos and the test suite. |
+| both set | Supabase (Postgres) over PostgREST. This is the production store. |
 
 Both adapters live behind the same interface (`src/db/memory.js`,
-`src/db/mongo.js`), so routes never branch on which one is active:
+`src/db/supabase.js`), so routes never branch on which one is active:
 
 ```bash
-MONGODB_URI="mongodb+srv://..." npm run seed   # demo data into Mongo
+SUPABASE_URL="https://<ref>.supabase.co" SUPABASE_SERVICE_KEY="..." npm run seed
 ```
+
+### The Supabase schema
+
+Two migrations created it, both re-runnable (everything is `if not exists` /
+`create or replace`):
+
+1. `kindbridge_schema` — tables `users`, `donations`, `deliveries`, `requests`,
+   `notifications`, `ad_watches`; uuid primary keys, CHECK constraints mirroring
+   the old Mongoose enums, foreign keys (deleting a donation cascades to its
+   delivery), and `lat`/`lng` columns instead of GeoJSON.
+2. `kindbridge_aggregate_functions` — `kb_analytics()`, `kb_watch_stats(user)`
+   and `kb_ad_leaderboard(since, limit)`. PostgREST cannot do `count(*)` /
+   `sum()` / `group by`, so those three aggregates are SQL functions the API
+   calls with `rpc()`.
+
+Things worth knowing:
+
+- **Row Level Security is on for every table with no policies.** Only the
+  service key can read or write, which is why the server uses it. Never ship
+  `SUPABASE_SERVICE_KEY` to the browser — the anon/publishable key sees nothing.
+- **The direct Postgres host is IPv6-only** for new projects and the pooler
+  hostname differs by region, so the app does not use a connection string at
+  all; it talks to PostgREST with `@supabase/supabase-js`.
+- **"Nearby donations"** is computed with the same haversine helper the
+  in-memory store uses (PostGIS is not enabled), over a capped candidate set.
+- `GET /api/health` pings the database and reports what failed — connection,
+  permissions, or an embedded select — instead of a bare 503.
 
 ## API surface
 
@@ -138,14 +166,18 @@ Environment variables:
 
 | Variable | Value |
 | --- | --- |
-| `MONGODB_URI` | your Atlas connection string, **with a database name**: `…/kindbridge` |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_SERVICE_KEY` | the **service_role** (secret) key — not the anon/publishable one |
 | `JWT_SECRET` | 48 random bytes, hex |
 | `NODE_ENV` | `production` |
 | `CORS_ORIGINS` | `https://your-client.vercel.app,https://*.vercel.app` |
 | `UPLOAD_MAX_MB` | `4` — Vercel rejects function request bodies over 4.5 MB |
 | `SEED_DEMO_DATA` | `true` for a demo, `false` once real users exist |
 
-In Atlas, set Network Access to `0.0.0.0/0`: Vercel's egress IPs are dynamic.
+`SUPABASE_SERVICE_KEY` bypasses RLS by design. Keep it in the deployment's env
+vars only; it must never appear in client code or a `NEXT_PUBLIC_*` variable.
+The key can be rotated in the dashboard (Project Settings → API keys) — the API
+picks up the new value on the next deployment.
 
 ### Client project
 
@@ -203,7 +235,7 @@ src/
   config.js           env parsing + validation
   socket.js           rooms, JWT handshake, emitters
   seed.js             demo accounts/data
-  db/                 memory.js, mongo.js (same interface), index.js
+  db/                 memory.js, supabase.js (same interface), index.js
   lib/                http helpers, OTP, geo + India dataset helpers
   data/india.js       states/UTs with major cities and coordinates
   middleware/auth.js  requireAuth, requireRole, assertApproved, JWT signing
@@ -212,6 +244,7 @@ src/
 api/
   [...path].js        Vercel entry: every REST route
   socket.js           Vercel entry: Socket.IO over the raw upgrade bridge
-test/api.test.js      integration tests
+test/api.test.js      integration tests (in-memory store)
+test/supabase.test.js mapper tests + an opt-in live run
 test/serverless.test.js  the Vercel shape, exercised locally
 ```

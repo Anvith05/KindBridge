@@ -3,7 +3,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { config } from './config.js';
-import { HttpError } from './lib/http.js';
+import { HttpError, asyncHandler } from './lib/http.js';
 import { isOriginAllowed } from './lib/cors.js';
 import authRoutes from './routes/auth.js';
 import donationRoutes from './routes/donations.js';
@@ -15,7 +15,7 @@ import notificationRoutes from './routes/notifications.js';
 import adWatchRoutes from './routes/adWatch.js';
 import locationRoutes from './routes/locations.js';
 
-export function createApp({ repo }) {
+export function createApp({ repo, kind = 'memory' }) {
   const app = express();
 
   app.disable('x-powered-by');
@@ -46,9 +46,21 @@ export function createApp({ repo }) {
   app.use(express.urlencoded({ extended: true }));
   if (!config.isProd) app.use(morgan('dev'));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', storage: config.mongoUri ? 'mongo' : 'memory' });
-  });
+  // Public on purpose: this is what a deployment is checked with. `repo.ping`
+  // reports what actually failed (connect / permission / embedded select)
+  // instead of a generic 503, and exposes only counts.
+  app.get(
+    '/api/health',
+    asyncHandler(async (_req, res) => {
+      const db = typeof repo.ping === 'function' ? await repo.ping() : { ok: true };
+      const healthy = db.ok !== false;
+      res.status(healthy ? 200 : 503).json({
+        status: healthy ? 'ok' : 'degraded',
+        storage: kind,
+        db,
+      });
+    })
+  );
 
   app.use('/api/auth', authRoutes(repo));
   app.use('/api/donations', donationRoutes(repo));

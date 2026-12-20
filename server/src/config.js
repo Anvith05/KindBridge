@@ -22,7 +22,12 @@ export const config = {
   nodeEnv,
   isProd,
   port: Number(process.env.PORT ?? 5000),
-  mongoUri: (process.env.MONGODB_URI ?? '').trim(),
+  // The service key, not the anon key: RLS is on with no policies, so only the
+  // service role can read or write. Never expose this to the browser.
+  supabase: {
+    url: (process.env.SUPABASE_URL ?? '').trim().replace(/\/+$/, ''),
+    key: (process.env.SUPABASE_SERVICE_KEY ?? process.env.SUPABASE_KEY ?? '').trim(),
+  },
   jwt: {
     secret: jwtSecret,
     expiresIn: process.env.JWT_EXPIRES_IN ?? '7d',

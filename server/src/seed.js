@@ -2,7 +2,7 @@
  * Demo data.
  *
  * Runs automatically on boot when the in-memory store is used (SEED_DEMO_DATA),
- * and manually with `npm run seed` against MongoDB.
+ * and manually with `npm run seed` against Supabase.
  *
  * Every password is printed once at the end so you can sign in immediately.
  */

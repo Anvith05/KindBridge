@@ -69,13 +69,14 @@ So Vercel did build the current commit. Two things then went wrong:
 
 ### 3.1 `server/` — the missing backend (new)
 
-Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
+Express 4 + Socket.IO 4 + Supabase (Postgres), plain ESM JavaScript (no build step).
 
 - **39 endpoints** covering every call the client makes, with zod validation at
   every edge and `{ error }` responses the client already knows how to display.
-- **Two storage adapters behind one interface**: MongoDB when `MONGODB_URI` is
-  set, an in-memory store otherwise. The in-memory mode is what makes the app
-  demoable with zero infrastructure; it also powers the test suite.
+- **Two storage adapters behind one interface**: Supabase when `SUPABASE_URL` +
+  `SUPABASE_SERVICE_KEY` are set, an in-memory store otherwise. The in-memory
+  mode is what makes the app demoable with zero infrastructure; it also powers
+  most of the test suite.
 - **The real OTP hand-off**: pickup code + photo at collection, drop-off code
   revealed to the NGO, constant-time comparison, no client-side trust.
 - **Server-side rewards**: the Watch & Earn ₹2 is decided by the API with a daily
@@ -85,10 +86,14 @@ Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
   client's `socket.emit("join", user._id)` design).
 - **Strict, glob-aware CORS** in production (`https://*.vercel.app` covers every
   preview deployment), open in development.
-- **18 integration/unit tests** (`node:test` + `supertest`) covering registration,
+- **31 tests** (`node:test` + `supertest`) covering registration,
   duplicate email, login failure, the full donation → pickup → delivery flow
   including wrong OTP and missing photo, double-accept, verification gating, NGO
   requests, admin analytics/role protection, the ad cap and notifications.
+  Ten of them are pure mapper tests for the Supabase adapter; one more is an
+  opt-in live run (`SUPABASE_URL=… SUPABASE_SERVICE_KEY=… npm test`) that drives
+  donation → accept → pickup → deliver, notifications and watch rewards against
+  a real project.
 - Demo accounts and sample data (`src/seed.js`) so every dashboard is populated
   on first run. See `server/README.md`.
 
@@ -110,10 +115,17 @@ Browser ──► Vercel project "kind-bridge"      (root: client)
                 │  NEXT_PUBLIC_API_URL
                 ▼
            Vercel project "kind-bridge-api"   (root: server, Functions)
-                │  MONGODB_URI
+                │  SUPABASE_URL + service key (PostgREST)
                 ▼
-           MongoDB Atlas
+           Supabase Postgres (Mumbai, ap-south-1)
 ```
+
+The database is Supabase, chosen over MongoDB Atlas because it needs no IP
+allowlist and no connection string: the API talks to PostgREST over HTTPS with a
+service key, so a serverless function with a dynamic egress IP just works. The
+schema is two migrations (tables + three aggregate SQL functions); RLS is on
+everywhere with no policies, so only the server-side service key can read or
+write. `REVIEW.md` §3.1 and `server/README.md` describe the details.
 
 Earlier revisions of this document said the API could not run on Vercel because
 it holds Socket.IO connections. That was true until **20 Oct 2026**, when
