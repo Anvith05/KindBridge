@@ -437,6 +437,13 @@ export default function DonorDashboard() {
                             </div>
                             {detailModal.description && <InfoBlock label="Description" value={detailModal.description} />}
                             <InfoBlock label="Pickup Address" value={detailModal.pickupAddress} icon={<MapPin className="w-4 h-4 text-gray-400 inline mr-1" />} />
+                            {detailModal.pickupOtp && (
+                                <div className="p-4 rounded-xl bg-brand-50 border border-brand-100">
+                                    <div className="text-xs font-semibold text-brand-500 uppercase tracking-wide mb-1">Pickup code</div>
+                                    <div className="text-2xl font-extrabold tracking-[0.4em] text-brand-700 font-mono">{detailModal.pickupOtp}</div>
+                                    <p className="text-xs text-brand-600 mt-1">Read this out to the volunteer on arrival — they cannot confirm the pickup without it.</p>
+                                </div>
+                            )}
                             <div className="grid grid-cols-2 gap-4">
                                 <InfoBlock label="Available From" value={detailModal.availabilityFrom ? new Date(detailModal.availabilityFrom).toLocaleDateString() : "—"} />
                                 <InfoBlock label="Available To" value={detailModal.availabilityTo ? new Date(detailModal.availabilityTo).toLocaleDateString() : "—"} />
