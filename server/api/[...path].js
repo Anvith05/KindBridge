@@ -21,7 +21,9 @@ export default async function handler(req, res) {
     console.error('[api] boot failed:', redact(error?.stack ?? error?.message ?? error));
     res.statusCode = 503;
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ error: 'The API could not reach its database. Check MONGODB_URI.' }));
+    res.end(
+      JSON.stringify({ error: 'The API could not reach its database. Check SUPABASE_URL and SUPABASE_SERVICE_KEY.' })
+    );
     return;
   }
 

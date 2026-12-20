@@ -2,7 +2,7 @@
  * Demo data.
  *
  * Runs automatically on boot when the in-memory store is used (SEED_DEMO_DATA),
- * and manually with `npm run seed` against MongoDB.
+ * and manually with `npm run seed` against Supabase.
  *
  * Every password is printed once at the end so you can sign in immediately.
  */
@@ -41,8 +41,11 @@ async function ensureUser(repo, { password, extra = {}, ...data }) {
 }
 
 export async function seedDemoData(repo, { quiet = false } = {}) {
+  // Each section below is guarded on its own, so a run that dies halfway (a
+  // cold start timing out mid-seed, say) is completed by the next boot instead
+  // of being skipped because the admin already exists.
   const alreadySeeded = await repo.getUserByEmail('admin@kindbridge.test');
-  if (alreadySeeded) {
+  if (alreadySeeded && (await repo.listDonationsForAdmin()).length > 0) {
     if (!quiet) console.log('[seed] demo data already present, nothing to do');
     return;
   }
@@ -169,52 +172,60 @@ export async function seedDemoData(repo, { quiet = false } = {}) {
     },
   ];
 
-  for (const donation of donations) {
-    await repo.createDonation({ ...donation, donorId: String(donor._id) });
-  }
-
-  await repo.createRequest({
-    ngoId: String(ngo._id),
-    itemName: 'Blankets',
-    category: 'Clothing',
-    quantityNeeded: 40,
-    urgency: 'critical',
-    status: 'active',
-  });
-
-  await repo.createRequest({
-    ngoId: String(ngo._id),
-    itemName: 'Notebooks and pens',
-    category: 'Books',
-    quantityNeeded: 120,
-    urgency: 'medium',
-    status: 'active',
-  });
-
-  // A little Watch & Earn history so the leaderboards are not empty.
-  const day = new Date().toISOString().slice(0, 10);
-  for (const [user, views] of [
-    [donor, 6],
-    [volunteer, 3],
-    [admin, 2],
-  ]) {
-    for (let i = 0; i < views; i += 1) {
-      await repo.recordWatch({
-        userId: String(user._id),
-        adSlotId: ['slot-1', 'slot-2', 'slot-3'][i % 3],
-        amount: 2,
-        day,
-      });
+  if ((await repo.listDonationsForAdmin()).length === 0) {
+    for (const donation of donations) {
+      await repo.createDonation({ ...donation, donorId: String(donor._id) });
     }
   }
 
-  await repo.createNotification({
-    userId: String(donor._id),
-    role: 'donor',
-    type: 'welcome',
-    message: 'Welcome to KindBridge! Post your first donation to get started.',
-    data: {},
-  });
+  if ((await repo.listRequests({})).length === 0) {
+    await repo.createRequest({
+      ngoId: String(ngo._id),
+      itemName: 'Blankets',
+      category: 'Clothing',
+      quantityNeeded: 40,
+      urgency: 'critical',
+      status: 'active',
+    });
+
+    await repo.createRequest({
+      ngoId: String(ngo._id),
+      itemName: 'Notebooks and pens',
+      category: 'Books',
+      quantityNeeded: 120,
+      urgency: 'medium',
+      status: 'active',
+    });
+  }
+
+  // A little Watch & Earn history so the leaderboards are not empty.
+  const day = new Date().toISOString().slice(0, 10);
+  if ((await repo.watchesOnDay(donor._id, day)) === 0) {
+    for (const [user, views] of [
+      [donor, 6],
+      [volunteer, 3],
+      [admin, 2],
+    ]) {
+      for (let i = 0; i < views; i += 1) {
+        await repo.recordWatch({
+          userId: String(user._id),
+          adSlotId: ['slot-1', 'slot-2', 'slot-3'][i % 3],
+          amount: 2,
+          day,
+        });
+      }
+    }
+  }
+
+  if ((await repo.listNotifications(donor._id)).length === 0) {
+    await repo.createNotification({
+      userId: String(donor._id),
+      role: 'donor',
+      type: 'welcome',
+      message: 'Welcome to KindBridge! Post your first donation to get started.',
+      data: {},
+    });
+  }
 
   if (!quiet) {
     console.log('[seed] demo accounts created:');

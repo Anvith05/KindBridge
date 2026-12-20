@@ -6,7 +6,7 @@
  * for reviewers who just want to click around. Data disappears on restart, so
  * production must use MongoDB.
  *
- * It implements exactly the same interface as ./mongo.js.
+ * It implements exactly the same interface as ./supabase.js.
  */
 import crypto from 'node:crypto';
 import { coordsOf, haversineKm } from '../lib/location.js';

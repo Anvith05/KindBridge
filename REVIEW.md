@@ -60,7 +60,7 @@ So Vercel did build the current commit. Two things then went wrong:
 3. **Settings → General → Root Directory** must stay **`client`**. There is no
    root `package.json`; that setting is the only reason builds have worked.
 4. **Deployments → ⋯ → Redeploy** on `13b3ae3`.
-5. Set **`NEXT_PUBLIC_API_URL`** to the deployed API (see §3.3) once the API is
+5. Set **`NEXT_PUBLIC_API_URL`** to the deployed API (see §3.4) once the API is
    hosted — without it the browser will try to call its own localhost.
 
 ---
@@ -69,13 +69,14 @@ So Vercel did build the current commit. Two things then went wrong:
 
 ### 3.1 `server/` — the missing backend (new)
 
-Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
+Express 4 + Socket.IO 4 + Supabase (Postgres), plain ESM JavaScript (no build step).
 
 - **39 endpoints** covering every call the client makes, with zod validation at
   every edge and `{ error }` responses the client already knows how to display.
-- **Two storage adapters behind one interface**: MongoDB when `MONGODB_URI` is
-  set, an in-memory store otherwise. The in-memory mode is what makes the app
-  demoable with zero infrastructure; it also powers the test suite.
+- **Two storage adapters behind one interface**: Supabase when `SUPABASE_URL` +
+  `SUPABASE_SERVICE_KEY` are set, an in-memory store otherwise. The in-memory
+  mode is what makes the app demoable with zero infrastructure; it also powers
+  most of the test suite.
 - **The real OTP hand-off**: pickup code + photo at collection, drop-off code
   revealed to the NGO, constant-time comparison, no client-side trust.
 - **Server-side rewards**: the Watch & Earn ₹2 is decided by the API with a daily
@@ -85,10 +86,16 @@ Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
   client's `socket.emit("join", user._id)` design).
 - **Strict, glob-aware CORS** in production (`https://*.vercel.app` covers every
   preview deployment), open in development.
-- **18 integration/unit tests** (`node:test` + `supertest`) covering registration,
+- **32 tests** (`node:test` + `supertest`) covering registration,
   duplicate email, login failure, the full donation → pickup → delivery flow
   including wrong OTP and missing photo, double-accept, verification gating, NGO
   requests, admin analytics/role protection, the ad cap and notifications.
+  Ten of them are pure mapper tests for the Supabase adapter; one more is an
+  opt-in live run (`SUPABASE_URL=… SUPABASE_SERVICE_KEY=… npm test`) that drives
+  donation → accept → pickup → deliver, notifications and watch rewards against
+  a real project.
+- **`scripts/smoke.mjs`**: the same journey over HTTP against any base URL, so a
+  deployment can be checked without a test runner (`node scripts/smoke.mjs`).
 - Demo accounts and sample data (`src/seed.js`) so every dashboard is populated
   on first run. See `server/README.md`.
 
@@ -103,17 +110,54 @@ Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
 | `client/src/app/ngo/page.tsx` | New "Incoming deliveries" panel with the drop-off code | The NGO had no UI for the code it is supposed to hand over, so no delivery could ever be closed. |
 | `client/next.config.ts` | Proxy the socket through `API_PROXY_TARGET`, add an explicit `/socket.io` rule and `skipTrailingSlashRedirect` | Engine.IO's polling endpoint is `/socket.io/?EIO=4`. Next normalised that to `/socket.io` with a **308**, which the `/socket.io/:path*` rewrite did not match — so notifications could never connect in the browser even with a healthy API. Verified before/after. |
 
-### 3.3 What deployment now looks like
+### 3.3 The routing bug that kept the deployment 404-ing
+
+The API passed its tests and worked under `npm start`, but in production every
+route deeper than one segment was answered by Vercel's own `NOT_FOUND` page:
+
+| Request | Before | Cause |
+| --- | --- | --- |
+| `GET /api/requests` | `401 {"error":"Please sign in to continue"}` | reached Express |
+| `GET /api/donations/my` | Vercel `NOT_FOUND` | never reached Express |
+| `POST /api/auth/login` | Vercel `NOT_FOUND` | never reached Express |
+
+Vercel had generated `^/api/([^/]+)$` → `/api/[...path]` for the catch-all
+function, i.e. exactly one path segment. So `/api/auth/login`, `/api/donations/my`,
+`/api/deliveries/:id/pickup` and `/api/admin/analytics` were unreachable, and
+nobody could sign in on the deployed site — while the same code was fine locally.
+
+`server/vercel.json` now states the rewrite explicitly:
+
+```json
+{ "rewrites": [
+  { "source": "/api/socket", "destination": "/api/socket" },
+  { "source": "/api/(.*)", "destination": "/api/[...path]" }
+] }
+```
+
+which compiles to `^/api(?:/(.*))$`. `/api/socket` is listed first so the
+WebSocket entry point keeps its own route. Prefer rewrites over renaming the
+entry to `api/index.js`: the original path has to survive into `req.url`, which
+is what `normalizeApiUrl()` then normalises.
+
+### 3.4 What deployment now looks like
 
 ```
 Browser ──► Vercel project "kind-bridge"      (root: client)
                 │  NEXT_PUBLIC_API_URL
                 ▼
            Vercel project "kind-bridge-api"   (root: server, Functions)
-                │  MONGODB_URI
+                │  SUPABASE_URL + service key (PostgREST)
                 ▼
-           MongoDB Atlas
+           Supabase Postgres (Mumbai, ap-south-1)
 ```
+
+The database is Supabase, chosen over MongoDB Atlas because it needs no IP
+allowlist and no connection string: the API talks to PostgREST over HTTPS with a
+service key, so a serverless function with a dynamic egress IP just works. The
+schema is two migrations (tables + three aggregate SQL functions); RLS is on
+everywhere with no policies, so only the server-side service key can read or
+write. `REVIEW.md` §3.1 and `server/README.md` describe the details.
 
 Earlier revisions of this document said the API could not run on Vercel because
 it holds Socket.IO connections. That was true until **20 Oct 2026**, when
@@ -244,7 +288,45 @@ Sign in with `donor@kindbridge.test` / `Donor@123` (or `ngo@kindbridge.test` /
 
 ## 6. Verification performed
 
-- `server: npm test` → **22/22 pass**.
+**Against the live deployment** (`kind-bridge-api.vercel.app` + Supabase), driven
+over HTTP from the project's own Postgres via `pg_net` so the requests are real
+network requests, not simulations:
+
+- `GET /api/health` → `200`, `storage: "supabase"`, `db.ok: true`, and every
+  feature check true: `donations.list`, `donations.nearby`, `donations.forNgo`,
+  `requests.list`, `deliveries.list`, `users.leaderboard`, `analytics.rpc`,
+  `ad.leaderboard`.
+- `POST /api/auth/login` for **donor, volunteer, NGO and admin** → `200` with a
+  token each. That is a bcrypt comparison against hashes in Postgres, so the
+  users, the adapter and the auth path are all proven together.
+- Donor posts an item → `201`, hydrated `donorId` brief, `location` back as
+  GeoJSON. Volunteer `/api/volunteers/nearby-donations` → the item at `1.5 km`.
+  Volunteer accepts → `201`, delivery created, donation `assigned`, the same
+  pickup code on both rows, nearest approved NGO chosen.
+- `/api/deliveries/incoming` (NGO) and `/api/deliveries/my` (volunteer) → the
+  three-level embed resolves: donation → donor brief, NGO brief, volunteer brief.
+- Notifications carry the real message ("Sneha Kulkarni will pick up … Pickup
+  code: 0682"); `/api/admin/analytics` counters match the tables;
+  `/api/ad-watch/stats` → `{"earned":14,"views":7}` from the SQL aggregate;
+  leaderboard ordered by deliveries; `/api/requests` embeds the NGO.
+- `DELETE /api/donations/:id` → `200` for an available item and `400` ("Only
+  donations that are still available can be deleted") for one in flight.
+- CORS: `Origin: https://kind-bridge-two.vercel.app` is echoed, `https://evil.example`
+  gets `403 {"error":"Origin not allowed"}`.
+- The owner's own sign-up through the deployed site landed in `users` (donor),
+  which is the browser → API → Postgres path end to end.
+
+Not verified in production, and why: the `PATCH` routes (`/deliver`,
+`/notifications/read-all`, `/volunteers/location`) — `pg_net` has no PATCH verb,
+so they are covered by the local end-to-end run instead, and every database call
+they make was exercised in production through another route; and the WebSocket
+upgrade, which needs a real browser handshake (the client polls notifications as
+a fallback, so the product works either way).
+
+**Locally:**
+
+- `server: npm test` → **31 pass, 1 skipped** (the skipped one is the opt-in live
+  run against a real Supabase project).
 - Full stack through the Next.js proxy: `GET /api/health`, login, `/auth/me`,
   `/donations/my`, `/requests` all return correct data at
   `http://127.0.0.1:3000/api/...`.
