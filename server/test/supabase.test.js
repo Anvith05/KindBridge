@@ -178,6 +178,17 @@ test('isUuid guards the cast, so a bad id is a 404 rather than a 500', () => {
   assert.equal(i.isUuid(undefined), false);
 });
 
+test('inserts reject a missing foreign key before ever hitting the network', async () => {
+  // Regression: donor_id/ngo_id used to be dropped from the insert payload,
+  // which surfaced as a Postgres not-null violation mid-seed.
+  const repo = new SupabaseRepo({ url: 'https://example.supabase.co', key: 'unused' });
+  await assert.rejects(() => repo.createDonation({ title: 'No donor' }), /donorId/);
+  await assert.rejects(() => repo.createRequest({ itemName: 'No NGO' }), /ngoId/);
+  await assert.rejects(() => repo.createDelivery({ donationId: 'x' }), /donationId/);
+  await assert.rejects(() => repo.createNotification({ message: 'x' }), /userId/);
+  await assert.rejects(() => repo.recordWatch({ amount: 2 }), /userId/);
+});
+
 /* ---------------------------------------------------------------- live run */
 
 const live = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY);

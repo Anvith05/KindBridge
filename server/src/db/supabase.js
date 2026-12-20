@@ -22,6 +22,10 @@ import { badgeFor } from '../lib/otp.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value) => typeof value === 'string' && UUID.test(value);
 const iso = (value) => (value == null ? value : new Date(value).toISOString());
+
+function requireId(value, field) {
+  if (!isUuid(value)) throw new Error(`Supabase insert is missing a valid '${field}'`);
+}
 const num = (value) => (value == null ? value : Number(value));
 
 /** PostgREST returns { data, error } — turn the error into a thrown one. */
@@ -392,7 +396,9 @@ export class SupabaseRepo {
   /* ------------------------------------------------------------ donations */
 
   async createDonation(data) {
+    requireId(data.donorId, 'donorId');
     const payload = columns(DONATION_PATCH, data);
+    payload.donor_id = data.donorId;
     payload.status = 'available';
     const row = unwrap(
       await this.client.from('donations').insert(payload).select(DONATION_SELECT).single()
@@ -490,6 +496,9 @@ export class SupabaseRepo {
   /* ----------------------------------------------------------- deliveries */
 
   async createDelivery(data) {
+    for (const field of ['donationId', 'volunteerId', 'donorId', 'ngoId']) {
+      requireId(data[field], field);
+    }
     const row = unwrap(
       await this.client
         .from('deliveries')
@@ -572,7 +581,9 @@ export class SupabaseRepo {
   /* ------------------------------------------------------------- requests */
 
   async createRequest(data) {
+    requireId(data.ngoId, 'ngoId');
     const payload = columns(REQUEST_PATCH, data);
+    payload.ngo_id = data.ngoId;
     payload.status = 'active';
     const row = unwrap(
       await this.client.from('requests').insert(payload).select(REQUEST_SELECT).single()
@@ -622,6 +633,7 @@ export class SupabaseRepo {
   /* -------------------------------------------------------- notifications */
 
   async createNotification(data) {
+    requireId(data.userId, 'userId');
     const row = unwrap(
       await this.client
         .from('notifications')
@@ -691,6 +703,7 @@ export class SupabaseRepo {
   /* ------------------------------------------------------------- ad watch */
 
   async recordWatch(data) {
+    requireId(data.userId, 'userId');
     const row = unwrap(
       await this.client
         .from('ad_watches')
