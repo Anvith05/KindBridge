@@ -1,36 +1,45 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# KindBridge — web app
 
-## Getting Started
+The Next.js 16 (App Router) front end: a landing page, authentication, and one
+dashboard per role (`/donor`, `/volunteer`, `/ngo`, `/admin`).
 
-First, run the development server:
+## Running it
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+It needs the API from `../server`. With `NEXT_PUBLIC_API_URL` unset, the dev
+server proxies `/api/*` — including the Socket.IO handshake — to
+`http://127.0.0.1:5000`, so start the API first and no configuration is needed.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Configuration
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Notes |
+| --- | --- |
+| `NEXT_PUBLIC_API_URL` | Public base URL of the API, e.g. `https://kind-bridge-api.vercel.app`. Inlined at build time, so redeploy after changing it. Leave empty to use the dev proxy. |
 
-## Learn More
+Never place a Supabase key in a `NEXT_PUBLIC_*` variable: the browser only ever
+talks to this project's API.
 
-To learn more about Next.js, take a look at the following resources:
+## Talking to the API
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `src/lib/api.ts` — a single axios instance with the base URL above; the JWT is
+  attached per request from the auth store.
+- `src/providers/SocketProvider.tsx` — connects to the API's `/api/socket` with the
+  JWT in the handshake `auth` payload and forces `transports: ['websocket']`
+  (serverless hosting has no sticky sessions for long-polling). If the socket
+  cannot be held open, notifications fall back to polling.
+- `src/store/useAuthStore.ts` — persisted session (user + token).
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Scripts
 
-## Deploy on Vercel
+```bash
+npm run dev     # development server
+npm run build   # production build
+npm start       # serve the production build
+npm run lint    # eslint
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Deployment notes and the full architecture are in the [root README](../README.md).
