@@ -122,55 +122,51 @@ upgrade tuple.
 
 ## Deploying
 
-Two hosts, both Vercel. The API runs as Vercel Functions rather than a
-long-lived process, which is possible because Functions accept WebSocket
-connections (GA since 20 Oct 2026, requires **Fluid compute**).
+One Vercel project, two **services** (Vercel Services, beta, all plans). The root
+`vercel.json` builds the Next.js app and this Express app separately and routes
+them on one domain:
 
-| Project | Root directory | What it serves |
-| --- | --- | --- |
-| `kind-bridge` | `client` | the Next.js app |
-| `kind-bridge-api` | `server` | every `/api/*` route + the Socket.IO upgrade |
+```json
+{
+  "services": {
+    "web": { "root": "client/", "framework": "nextjs" },
+    "api": { "root": "server/" }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ]
+}
+```
 
-Vercel picks up `api/[...path].js` (all REST) and `api/socket.js` (the upgrade)
-automatically — there is no build step.
+The browser therefore talks to `/api/...` and `/api/socket` on its own origin:
+no CORS, no `NEXT_PUBLIC_API_URL`, no second domain.
 
-### API project
+The project must have its **Root Directory** empty (repo root) and its
+**Framework Preset** set to *Services*. Vercel then runs `npm start` for the
+`api` service, which is a real Node process — `attachSocket()` holds the
+WebSocket connections.
 
-Environment variables:
+Environment variables (project level, so both services see them):
 
 | Variable | Value |
 | --- | --- |
-| `MONGODB_URI` | your Atlas connection string, **with a database name**: `…/kindbridge` |
+| `MONGODB_URI` | Atlas connection string, **with a database name**: `…/kindbridge` |
 | `JWT_SECRET` | 48 random bytes, hex |
 | `NODE_ENV` | `production` |
-| `CORS_ORIGINS` | `https://your-client.vercel.app,https://*.vercel.app` |
-| `UPLOAD_MAX_MB` | `4` — Vercel rejects function request bodies over 4.5 MB |
+| `UPLOAD_MAX_MB` | `4` — Vercel Functions reject request bodies over 4.5 MB |
 | `SEED_DEMO_DATA` | `true` for a demo, `false` once real users exist |
+| `CORS_ORIGINS` | optional here (same origin); keep it for any absolute-URL client |
 
 In Atlas, set Network Access to `0.0.0.0/0`: Vercel's egress IPs are dynamic.
 
-### Client project
+### The serverless fallback
 
-`NEXT_PUBLIC_API_URL=https://kind-bridge-api.vercel.app` (production, preview
-and development), then redeploy — `NEXT_PUBLIC_*` values are inlined at build
-time, so an env change alone does nothing until the next build.
-
-### What changes in realtime
-
-The code path is the same, the guarantees are weaker:
-
-- The client connects with `transports: ['websocket']` and path `/api/socket`.
-  Long-polling is deliberately off: its handshake needs sticky sessions, and
-  serverless routing will not give them to you.
-- Rooms are in instance memory. A socket and the request that emits to it can
-  land on different instances, so a push can be missed. The web client polls
-  notifications every 15 s (60 s while the socket is up) as a safety net.
-- A Hobby function lives 300 s, so every socket reconnects every five minutes.
-  `socket.io-client` does that on its own.
-
-Need guaranteed realtime? Run this folder as a process (`npm start`) on Render,
-Railway, Fly.io or a VM and point `NEXT_PUBLIC_API_URL` at it — the same code
-serves both, via `attachSocket()` instead of `handleUpgrade()`.
+`api/[...path].js` and `api/socket.js` are kept working, so this folder can also
+be deployed as its own Vercel project of plain Functions — that path needs
+`NEXT_PUBLIC_API_URL` on the client, `CORS_ORIGINS`, and accepts weaker realtime
+guarantees: rooms are per instance, and a Hobby function's socket lives 300 s
+before the client reconnects. Prefer the service above.
 
 ## Layout
 
