@@ -38,8 +38,13 @@ export const config = {
     slots: ['slot-1', 'slot-2', 'slot-3'],
   },
   demoData: (process.env.SEED_DEMO_DATA ?? 'true') === 'true',
+  // One path for both worlds: the Express server and the Vercel function serve
+  // Socket.IO on /api/socket, which the Next rewrite already forwards locally.
+  socketPath: '/api/socket',
   upload: {
-    maxBytes: 5 * 1024 * 1024,
+    // Vercel rejects function request bodies over 4.5 MB, so deployments there
+    // set UPLOAD_MAX_MB=4. A long-lived host (Render, a VM) can keep 5.
+    maxBytes: Number(process.env.UPLOAD_MAX_MB ?? 5) * 1024 * 1024,
     mimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/heic'],
   },
 };

@@ -6,25 +6,18 @@ import type { NextConfig } from "next";
 const API_PROXY_TARGET = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:5000";
 
 const nextConfig: NextConfig = {
-  // Keep `/socket.io/` intact: Next would otherwise 308 it to `/socket.io`,
-  // which breaks the Engine.IO handshake (and any WebSocket upgrade).
+  // Socket.IO's handshake always ends in a slash (`/api/socket/?EIO=4`), and
+  // Next would otherwise 308 it, killing the WebSocket upgrade. One flag keeps
+  // the handshake intact for the /api rewrite below.
   skipTrailingSlashRedirect: true,
   async rewrites() {
+    // With NEXT_PUBLIC_API_URL set the browser talks to the API directly, so a
+    // proxy here would only shadow it with a dead 127.0.0.1 target.
+    if (process.env.NEXT_PUBLIC_API_URL) return [];
     return [
       {
         source: '/api/:path*',
         destination: `${API_PROXY_TARGET}/api/:path*`,
-      },
-      // Socket.IO's polling endpoint always ends in a slash (`/socket.io/?EIO=4`).
-      // Next normalises that to `/socket.io`, which the wildcard below does not
-      // match, so both forms need an explicit rule or the handshake 308s.
-      {
-        source: '/socket.io',
-        destination: `${API_PROXY_TARGET}/socket.io/`,
-      },
-      {
-        source: '/socket.io/:path*',
-        destination: `${API_PROXY_TARGET}/socket.io/:path*`,
       },
     ];
   },

@@ -424,8 +424,47 @@ export class MongoRepo {
   }
 }
 
+/**
+ * Connect once per process.
+ *
+ * On serverless hosts (Vercel) the module scope survives between invocations of
+ * the same instance, so caching the promise here is what stops every request
+ * from opening a new pool. On a long-lived host it is equally harmless: the
+ * first call connects, every later call returns the same connection.
+ */
+let connecting = null;
+
 export async function connectMongo(uri) {
-  mongoose.set('strictQuery', true);
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 10_000 });
-  return mongoose.connection;
+  if (mongoose.connection.readyState === 1) return mongoose.connection;
+
+  if (!connecting) {
+    mongoose.set('strictQuery', true);
+
+    connecting = mongoose
+      .connect(uri, {
+        serverSelectionTimeoutMS: 8_000,
+        maxPoolSize: 10,
+        // Lets the driver drop sockets a frozen function stopped using, instead
+        // of holding Atlas connections open until they time out server-side.
+        maxIdleTimeMS: 60_000,
+      })
+      .then(async () => {
+        // `attachDatabasePool` is a no-op outside Vercel Functions; on Vercel it
+        // tells the runtime to reap this pool once the instance is suspended.
+        try {
+          const { attachDatabasePool } = await import('@vercel/functions');
+          attachDatabasePool(mongoose.connection.getClient());
+        } catch {
+          /* not running on Vercel, or the helper rejected this pool shape */
+        }
+        return mongoose.connection;
+      })
+      .catch((error) => {
+        // A failed connect must not poison the cache: the next request retries.
+        connecting = null;
+        throw error;
+      });
+  }
+
+  return connecting;
 }

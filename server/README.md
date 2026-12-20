@@ -111,33 +111,73 @@ deliver (OTP)      →  delivery  { status: delivered }              donation �
 npm test
 ```
 
-14 integration tests (`node:test` + `supertest`) exercise the whole product
+22 integration tests (`node:test` + `supertest`) exercise the whole product
 against the in-memory adapter: registration and duplicate/invalid input, login
 failures, the complete donation → pickup → delivery hand-off including wrong
 OTP and missing photo, double-accept, verification gating, the NGO request
 lifecycle, admin analytics and role protection, the daily ad cap, and
-notification read state.
+notification read state. Four more cover the Vercel shape: URL normalisation,
+REST through `api/[...path].js`, and a Socket.IO connection driven by a raw
+upgrade tuple.
 
 ## Deploying
 
-The API is a long-lived Node process (it holds Socket.IO connections), so it
-cannot run on Vercel's serverless functions. Put it on Render, Railway, Fly.io
-or a VPS, and the Next.js client on Vercel:
+Two hosts, both Vercel. The API runs as Vercel Functions rather than a
+long-lived process, which is possible because Functions accept WebSocket
+connections (GA since 20 Oct 2026, requires **Fluid compute**).
 
-1. Create a MongoDB Atlas cluster and copy the connection string.
-2. Deploy this folder, with env vars: `MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`,
-   `CORS_ORIGINS=https://your-client-domain,https://*.vercel.app`.
-   `CORS_ORIGINS` accepts exact origins **and** glob patterns, so
-   `https://*.vercel.app` covers every preview deployment without edits.
-3. Point the client at it: set `NEXT_PUBLIC_API_URL` in the Vercel project.
-   The `127.0.0.1:5000` rewrites in `client/next.config.ts` are development-only
-   and must be made conditional (or removed) for production — see `REVIEW.md`.
+| Project | Root directory | What it serves |
+| --- | --- | --- |
+| `kind-bridge` | `client` | the Next.js app |
+| `kind-bridge-api` | `server` | every `/api/*` route + the Socket.IO upgrade |
+
+Vercel picks up `api/[...path].js` (all REST) and `api/socket.js` (the upgrade)
+automatically — there is no build step.
+
+### API project
+
+Environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MONGODB_URI` | your Atlas connection string, **with a database name**: `…/kindbridge` |
+| `JWT_SECRET` | 48 random bytes, hex |
+| `NODE_ENV` | `production` |
+| `CORS_ORIGINS` | `https://your-client.vercel.app,https://*.vercel.app` |
+| `UPLOAD_MAX_MB` | `4` — Vercel rejects function request bodies over 4.5 MB |
+| `SEED_DEMO_DATA` | `true` for a demo, `false` once real users exist |
+
+In Atlas, set Network Access to `0.0.0.0/0`: Vercel's egress IPs are dynamic.
+
+### Client project
+
+`NEXT_PUBLIC_API_URL=https://kind-bridge-api.vercel.app` (production, preview
+and development), then redeploy — `NEXT_PUBLIC_*` values are inlined at build
+time, so an env change alone does nothing until the next build.
+
+### What changes in realtime
+
+The code path is the same, the guarantees are weaker:
+
+- The client connects with `transports: ['websocket']` and path `/api/socket`.
+  Long-polling is deliberately off: its handshake needs sticky sessions, and
+  serverless routing will not give them to you.
+- Rooms are in instance memory. A socket and the request that emits to it can
+  land on different instances, so a push can be missed. The web client polls
+  notifications every 15 s (60 s while the socket is up) as a safety net.
+- A Hobby function lives 300 s, so every socket reconnects every five minutes.
+  `socket.io-client` does that on its own.
+
+Need guaranteed realtime? Run this folder as a process (`npm start`) on Render,
+Railway, Fly.io or a VM and point `NEXT_PUBLIC_API_URL` at it — the same code
+serves both, via `attachSocket()` instead of `handleUpgrade()`.
 
 ## Layout
 
 ```
 src/
-  index.js            boot: express + socket.io + storage
+  index.js            boot for a long-lived host: listen + attachSocket
+  serverless.js       boot for Vercel: cached app + repo, URL normalisation
   app.js              app factory (exported for tests)
   config.js           env parsing + validation
   socket.js           rooms, JWT handshake, emitters
@@ -148,5 +188,9 @@ src/
   middleware/auth.js  requireAuth, requireRole, assertApproved, JWT signing
   routes/             one module per area
   services/notify.js  persist + push a notification
+api/
+  [...path].js        Vercel entry: every REST route
+  socket.js           Vercel entry: Socket.IO over the raw upgrade bridge
 test/api.test.js      integration tests
+test/serverless.test.js  the Vercel shape, exercised locally
 ```
