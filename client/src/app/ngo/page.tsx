@@ -9,7 +9,7 @@ import toast from "react-hot-toast";
 import {
     LogOut, HeartHandshake, Plus, X, ClipboardList, Package,
     AlertTriangle, CheckCircle2, Loader2, Trash2, Calendar,
-    BarChart3, Eye, Search, Filter, ChevronDown
+    BarChart3, Eye, Search, Filter, ChevronDown, Truck
 } from "lucide-react";
 import NotificationBell from "@/components/NotificationBell";
 
@@ -18,6 +18,7 @@ export default function NGODashboard() {
     const router = useRouter();
     const [requests, setRequests] = useState<any[]>([]);
     const [donations, setDonations] = useState<any[]>([]);
+    const [incoming, setIncoming] = useState<any[]>([]);
     const [showModal, setShowModal] = useState(false);
     const [detailModal, setDetailModal] = useState<any>(null);
     const [loading, setLoading] = useState(false);
@@ -38,12 +39,14 @@ export default function NGODashboard() {
     const fetchAll = async () => {
         setFetching(true);
         try {
-            const [reqRes, donRes] = await Promise.all([
+            const [reqRes, donRes, incomingRes] = await Promise.all([
                 api.get("/api/requests"),
                 api.get("/api/donations"),
+                api.get("/api/deliveries/incoming"),
             ]);
             setRequests(reqRes.data);
             setDonations(donRes.data);
+            setIncoming(incomingRes.data);
         } catch { /* ignore */ }
         setFetching(false);
     };
@@ -152,6 +155,49 @@ export default function NGODashboard() {
                         </div>
                     ))}
                 </div>
+
+                {/* ====== INCOMING DELIVERIES ====== */}
+                {incoming.some((d) => d.status !== "delivered") && (
+                    <div className="card-premium p-6 mb-6">
+                        <div className="flex items-center gap-2 mb-4">
+                            <Truck className="w-5 h-5 text-purple-600" />
+                            <h2 className="text-lg font-bold text-gray-900">Incoming deliveries</h2>
+                            <span className="ml-auto text-xs font-bold bg-purple-50 text-purple-600 px-2.5 py-1 rounded-full">
+                                {incoming.filter((d) => d.status !== "delivered").length} on the way
+                            </span>
+                        </div>
+                        <div className="space-y-3">
+                            {incoming.filter((d) => d.status !== "delivered").map((d) => (
+                                <div key={d._id} className="p-4 rounded-xl bg-gray-50 border border-gray-100">
+                                    <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <div className="min-w-0">
+                                            <div className="font-semibold text-gray-900 truncate">{d.donationId?.title || "Donation"}</div>
+                                            <div className="text-sm text-gray-500">
+                                                {d.volunteerId?.name || "Volunteer"}
+                                                {d.volunteerId?.phone ? ` · ${d.volunteerId.phone}` : ""}
+                                                {" · "}
+                                                <span className="capitalize">{d.status?.replace("_", " ")}</span>
+                                            </div>
+                                        </div>
+                                        {d.dropoffOtp ? (
+                                            <div className="text-right">
+                                                <div className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide">Drop-off code</div>
+                                                <div className="text-xl font-extrabold tracking-[0.35em] font-mono text-purple-700">{d.dropoffOtp}</div>
+                                            </div>
+                                        ) : (
+                                            <span className="text-xs font-semibold text-gray-400">Code issued after pickup</span>
+                                        )}
+                                    </div>
+                                    {d.status === "picked_up" && (
+                                        <p className="text-xs text-purple-600 mt-2">
+                                            Give this code to the volunteer on arrival — they cannot complete the delivery without it.
+                                        </p>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {/* ====== TABS ====== */}
                 <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl mb-6 w-fit">

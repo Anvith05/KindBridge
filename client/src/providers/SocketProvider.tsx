@@ -16,7 +16,6 @@ interface NotificationItem {
 }
 
 interface SocketContextType {
-    socket: Socket | null;
     notifications: NotificationItem[];
     unreadCount: number;
     fetchNotifications: () => Promise<void>;
@@ -25,7 +24,6 @@ interface SocketContextType {
 }
 
 const SocketContext = createContext<SocketContextType>({
-    socket: null,
     notifications: [],
     unreadCount: 0,
     fetchNotifications: async () => { },
@@ -37,6 +35,8 @@ export const useSocket = () => useContext(SocketContext);
 
 export function SocketProvider({ children }: { children: ReactNode }) {
     const { user, token } = useAuthStore();
+    // The live connection lives in a ref: nothing renders from it, it only has
+    // to be reachable from the cleanup function.
     const socketRef = useRef<Socket | null>(null);
     const [notifications, setNotifications] = useState<NotificationItem[]>([]);
     const [unreadCount, setUnreadCount] = useState(0);
@@ -78,16 +78,20 @@ export function SocketProvider({ children }: { children: ReactNode }) {
             return;
         }
 
-        // Connect to the backend socket server
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5005";
-        const socket = io(apiUrl, { transports: ["websocket", "polling"] });
-        socketRef.current = socket;
+        // Same-origin by default, so the /socket.io rewrite in next.config.ts
+        // (or a reverse proxy in production) handles the transport.
+        // The JWT goes in the handshake: the server derives the notification
+        // rooms from it instead of trusting a client-supplied user id.
+        const connection = io(process.env.NEXT_PUBLIC_API_URL || undefined, {
+            transports: ["websocket", "polling"],
+            auth: { token },
+        });
+        socketRef.current = connection;
 
-        socket.on("connect", () => {
-            // Join personal room
-            socket.emit("join", user._id);
-            // Join role room
-            socket.emit("joinRole", user.role);
+        connection.on("connect", () => {
+            // Kept for older servers that still expect an explicit join.
+            connection.emit("join", user._id);
+            connection.emit("joinRole", user.role);
         });
 
         // Listen for any event and show a toast
@@ -101,7 +105,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         ];
 
         events.forEach(event => {
-            socket.on(event, (data: any) => {
+            connection.on(event, (data: any) => {
                 if (data.message) {
                     toast(data.message, { icon: "🔔", duration: 5000 });
                 }
@@ -114,14 +118,13 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         fetchNotifications();
 
         return () => {
-            socket.disconnect();
+            connection.disconnect();
             socketRef.current = null;
         };
     }, [user, token, fetchNotifications]);
 
     return (
         <SocketContext.Provider value={{
-            socket: socketRef.current,
             notifications,
             unreadCount,
             fetchNotifications,
