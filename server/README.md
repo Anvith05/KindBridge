@@ -122,9 +122,54 @@ upgrade tuple.
 
 ## Deploying
 
-One Vercel project, two **services** (Vercel Services, beta, all plans). The root
-`vercel.json` builds the Next.js app and this Express app separately and routes
-them on one domain:
+Two Vercel projects in the same account:
+
+| Project | Root directory | Framework | What it serves |
+| --- | --- | --- | --- |
+| `kind-bridge` | `client` | Next.js | the app |
+| `kind-bridge-api` | `server` | none | every `/api/*` route + the Socket.IO upgrade |
+
+Vercel picks up `api/[...path].js` (all REST) and `api/socket.js` (the upgrade)
+automatically — there is no build step.
+
+### API project
+
+Environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MONGODB_URI` | your Atlas connection string, **with a database name**: `…/kindbridge` |
+| `JWT_SECRET` | 48 random bytes, hex |
+| `NODE_ENV` | `production` |
+| `CORS_ORIGINS` | `https://your-client.vercel.app,https://*.vercel.app` |
+| `UPLOAD_MAX_MB` | `4` — Vercel rejects function request bodies over 4.5 MB |
+| `SEED_DEMO_DATA` | `true` for a demo, `false` once real users exist |
+
+In Atlas, set Network Access to `0.0.0.0/0`: Vercel's egress IPs are dynamic.
+
+### Client project
+
+`NEXT_PUBLIC_API_URL=https://kind-bridge-api.vercel.app` for production, preview
+and development, then redeploy — `NEXT_PUBLIC_*` values are inlined at build
+time, so changing the variable alone does nothing until the next build.
+
+### What changes in realtime
+
+Same code path, weaker guarantees:
+
+- The client connects with `transports: ['websocket']` to `/api/socket`.
+  Long-polling is deliberately off: its handshake needs sticky sessions, and
+  serverless routing will not give them to you.
+- Rooms are in instance memory. A socket and the request that emits to it can
+  land on different instances, so a push can be missed. The web client polls
+  notifications every 15 s (60 s while the socket is up) as a safety net.
+- A Hobby function lives 300 s, so every socket reconnects every five minutes;
+  `socket.io-client` does that on its own.
+
+### The single-project alternative
+
+Vercel Services (beta, all plans) can build both halves in one project on one
+domain — no CORS, no `NEXT_PUBLIC_API_URL`:
 
 ```json
 {
@@ -139,34 +184,14 @@ them on one domain:
 }
 ```
 
-The browser therefore talks to `/api/...` and `/api/socket` on its own origin:
-no CORS, no `NEXT_PUBLIC_API_URL`, no second domain.
+It needs the project's **Root Directory** empty and its **Framework Preset** set
+to *Services* — a dashboard change, and the `api` service then runs `npm start`
+as a real process (`attachSocket()`), which gives stronger realtime guarantees
+than the functions path above.
 
-The project must have its **Root Directory** empty (repo root) and its
-**Framework Preset** set to *Services*. Vercel then runs `npm start` for the
-`api` service, which is a real Node process — `attachSocket()` holds the
-WebSocket connections.
-
-Environment variables (project level, so both services see them):
-
-| Variable | Value |
-| --- | --- |
-| `MONGODB_URI` | Atlas connection string, **with a database name**: `…/kindbridge` |
-| `JWT_SECRET` | 48 random bytes, hex |
-| `NODE_ENV` | `production` |
-| `UPLOAD_MAX_MB` | `4` — Vercel Functions reject request bodies over 4.5 MB |
-| `SEED_DEMO_DATA` | `true` for a demo, `false` once real users exist |
-| `CORS_ORIGINS` | optional here (same origin); keep it for any absolute-URL client |
-
-In Atlas, set Network Access to `0.0.0.0/0`: Vercel's egress IPs are dynamic.
-
-### The serverless fallback
-
-`api/[...path].js` and `api/socket.js` are kept working, so this folder can also
-be deployed as its own Vercel project of plain Functions — that path needs
-`NEXT_PUBLIC_API_URL` on the client, `CORS_ORIGINS`, and accepts weaker realtime
-guarantees: rooms are per instance, and a Hobby function's socket lives 300 s
-before the client reconnects. Prefer the service above.
+Need guaranteed realtime without Services? Run this folder as a process
+(`npm start`) on Render, Railway, Fly.io or a VM and point `NEXT_PUBLIC_API_URL`
+at it — same code, same client.
 
 ## Layout
 
