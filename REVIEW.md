@@ -106,16 +106,33 @@ Express 4 + Socket.IO 4 + Mongoose, plain ESM JavaScript (no build step).
 ### 3.3 What deployment now looks like
 
 ```
-Browser ──► Vercel (Next.js client, root dir: client)
+Browser ──► Vercel project "kind-bridge"      (root: client)
                 │  NEXT_PUBLIC_API_URL
                 ▼
-           Render / Railway / Fly (server/, long-lived Node + WebSockets)
+           Vercel project "kind-bridge-api"   (root: server, Functions)
                 │  MONGODB_URI
                 ▼
            MongoDB Atlas
 ```
 
-The API **cannot** run on Vercel serverless: it holds Socket.IO connections.
+Earlier revisions of this document said the API could not run on Vercel because
+it holds Socket.IO connections. That was true until **20 Oct 2026**, when
+WebSocket support in Vercel Functions reached general availability (all plans,
+Fluid compute required). `api/[...path].js` serves the REST routes and
+`api/socket.js` hands the raw upgrade to Socket.IO, so one account covers both.
+
+What is weaker than a long-lived process, and worth knowing:
+
+- **Rooms are per instance.** A socket and the request that emits to it can land
+  on different instances, so a push can be lost. The client polls notifications
+  every 15 s (60 s while the socket is up) as a safety net.
+- **Hobby functions live 300 s**, so sockets reconnect every five minutes.
+  `socket.io-client` does this itself; the ring buffer is lost, the session is not.
+- **4.5 MB request body limit**, hence `UPLOAD_MAX_MB=4` on that deployment.
+
+For guaranteed push (delivery updates that must never be missed), run
+`server/` as a process on Render/Railway/Fly instead — `attachSocket()` serves
+the same routes and the same client without a code change.
 
 ---
 
@@ -123,13 +140,9 @@ The API **cannot** run on Vercel serverless: it holds Socket.IO connections.
 
 ### P0 — blocks a working public deployment
 
-1. **The `/api` proxy is still development-only.** The rewrites now honour
-   `API_PROXY_TARGET`, which is fine locally, but on Vercel they proxy to the
-   function's own loopback and 502 — and rewrites are resolved at build time, so
-   a runtime env var cannot repoint them. *Remaining fix:* use the rewrite only
-   when `NODE_ENV === 'development'`, and set `NEXT_PUBLIC_API_URL` on Vercel to
-   the deployed API so the browser talks to it directly (CORS is already handled
-   by `CORS_ORIGINS` on the server).
+1. ~~**The `/api` proxy is development-only.**~~ **Fixed.** The rewrites are
+   now skipped entirely when `NEXT_PUBLIC_API_URL` is set, so production traffic
+   goes straight to the API and never touches the dead `127.0.0.1:5000` target.
 
 2. **No root `package.json`, `README.md`, `.env.example` or `.gitignore`.**
    A root `.gitignore` is the riskier half: only `client/.gitignore` exists, so a
@@ -231,7 +244,7 @@ Sign in with `donor@kindbridge.test` / `Donor@123` (or `ngo@kindbridge.test` /
 
 ## 6. Verification performed
 
-- `server: npm test` → **14/14 pass**.
+- `server: npm test` → **22/22 pass**.
 - Full stack through the Next.js proxy: `GET /api/health`, login, `/auth/me`,
   `/donations/my`, `/requests` all return correct data at
   `http://127.0.0.1:3000/api/...`.
@@ -249,3 +262,9 @@ Sign in with `donor@kindbridge.test` / `Donor@123` (or `ngo@kindbridge.test` /
   with HTTP 200 against the live API.
 - `client: next build` passes once `next/font` is removed; with it, the build
   fails on machines without access to Google Fonts (reproduced here).
+- Serverless shape exercised locally: `api/[...path].js` served `/api/health`,
+  `/api/auth/login` and a 401 through a plain Node http server, and a Socket.IO
+  client connected over a raw `{ req, socket, head }` upgrade with a JWT in the
+  handshake — the two things `api/socket.js` does on Vercel.
+- Local dev re-verified after moving Socket.IO to `/api/socket`: login, health
+  and a WebSocket connection all work through the Next rewrite on port 3000.
