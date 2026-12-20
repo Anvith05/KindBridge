@@ -8,8 +8,14 @@ import { seedDemoData } from './seed.js';
 async function main() {
   const { repo, kind } = await createRepo();
 
-  if (kind === 'memory' && config.demoData) {
-    await seedDemoData(repo, { quiet: true });
+  // Seeds on first boot only; seedDemoData() is a no-op once the admin exists.
+  // Runs against MongoDB too when SEED_DEMO_DATA=true, so a fresh deployment is
+  // immediately usable (see render.yaml).
+  if (config.demoData) {
+    if (kind === 'mongo') {
+      console.warn('[seed] SEED_DEMO_DATA=true — demo accounts with published passwords will exist. Set it to false once you have real users.');
+    }
+    await seedDemoData(repo, { quiet: kind === 'memory' });
   }
 
   const app = createApp({ repo });
