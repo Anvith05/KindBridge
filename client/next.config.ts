@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
-// Where the KindBridge API lives during development. Production has no proxy:
-// the root vercel.json routes /api/* to the "api" service on the same origin.
+// Where the KindBridge API lives during development.
+// In production the browser calls the deployed API directly through
+// NEXT_PUBLIC_API_URL, so no proxy is involved there.
 const API_PROXY_TARGET = process.env.API_PROXY_TARGET ?? "http://127.0.0.1:5000";
 
 const nextConfig: NextConfig = {
@@ -10,11 +11,9 @@ const nextConfig: NextConfig = {
   // the handshake intact for the /api rewrite below.
   skipTrailingSlashRedirect: true,
   async rewrites() {
-    // In production the API is the "api" service in the root vercel.json and
-    // /api/* is routed to it before Next runs, so there is nothing to proxy.
-    // (Vercel sets VERCEL in every build.) Locally the proxy below stands in
-    // for that routing.
-    if (process.env.VERCEL || process.env.NEXT_PUBLIC_API_URL) return [];
+    // With NEXT_PUBLIC_API_URL set the browser talks to the API directly, so a
+    // proxy here would only shadow it with a dead 127.0.0.1 target.
+    if (process.env.NEXT_PUBLIC_API_URL) return [];
     return [
       {
         source: '/api/:path*',
