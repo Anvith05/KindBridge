@@ -53,7 +53,11 @@ export function createApp({ repo, kind = 'memory' }) {
     '/api/health',
     asyncHandler(async (_req, res) => {
       const db = typeof repo.ping === 'function' ? await repo.ping() : { ok: true };
-      const healthy = db.ok !== false;
+      if (db.ok !== false && typeof repo.selfCheck === 'function') {
+        db.checks = await repo.selfCheck();
+      }
+      const failed = Object.entries(db.checks ?? {}).filter(([, value]) => value !== true);
+      const healthy = db.ok !== false && failed.length === 0;
       res.status(healthy ? 200 : 503).json({
         status: healthy ? 'ok' : 'degraded',
         storage: kind,

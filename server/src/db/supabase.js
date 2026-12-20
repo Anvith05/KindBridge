@@ -308,6 +308,39 @@ export class SupabaseRepo {
     }
   }
 
+  /**
+   * Read-only sweep of every PostgREST feature the routes depend on, so a
+   * broken join or filter shows up in /api/health instead of on a user's
+   * screen. One representative query per feature, each capped at a few rows.
+   */
+  async selfCheck() {
+    // A well-formed uuid that matches nothing: it exercises the filters without
+    // depending on which rows exist.
+    const nowhere = '00000000-0000-4000-8000-000000000000';
+    const checks = {};
+    const run = async (name, fn) => {
+      try {
+        await fn();
+        checks[name] = true;
+      } catch (error) {
+        checks[name] = error.message ?? String(error);
+      }
+    };
+
+    await run('donations.list', () => this.listDonationsForAdmin());
+    await run('donations.nearby', () =>
+      this.listNearbyDonations({ origin: { lat: 17.39, lng: 78.49 }, radiusKm: 15 })
+    );
+    await run('donations.forNgo', () => this.listDonationsForNgo(nowhere));
+    await run('requests.list', () => this.listRequests({ viewerId: nowhere }));
+    await run('deliveries.list', () => this.listNgoDeliveries(nowhere));
+    await run('users.leaderboard', () => this.topVolunteers(3));
+    await run('analytics.rpc', () => this.analytics());
+    await run('ad.leaderboard', () => this.adLeaderboard({}));
+
+    return checks;
+  }
+
   /* ---------------------------------------------------------------- users */
 
   async createUser(data) {
