@@ -160,6 +160,12 @@ Two Vercel projects in the same account:
 Vercel picks up `api/[...path].js` (all REST) and `api/socket.js` (the upgrade)
 automatically — there is no build step.
 
+**Keep `vercel.json`.** Without it Vercel derives the catch-all route itself and
+matches only one path segment: `/api/requests` works while `/api/auth/login`,
+`/api/donations/my` and `/api/admin/analytics` are answered by Vercel's own 404
+page, so nobody can sign in. The rewrite fixes the depth; `/api/socket` is listed
+first so the WebSocket entry keeps its own route.
+
 ### API project
 
 Environment variables:
@@ -197,6 +203,26 @@ Same code path, weaker guarantees:
   notifications every 15 s (60 s while the socket is up) as a safety net.
 - A Hobby function lives 300 s, so every socket reconnects every five minutes;
   `socket.io-client` does that on its own.
+
+### Checking a deployment
+
+```bash
+curl -s https://your-api.vercel.app/api/health | jq     # storage + per-feature checks
+node scripts/smoke.mjs                                  # full donor → volunteer → NGO run
+API_URL=http://127.0.0.1:5000 node scripts/smoke.mjs    # same script, local API
+```
+
+`/api/health` is not just "am I alive": it pings the database and then runs one
+read-only query per PostgREST feature the routes use (donation lists, the nearby
+haversine path, the `.or()` filters, the three-level delivery embed, both RPCs,
+the leaderboards), reporting pass/fail per feature. A broken join therefore names
+itself instead of turning into a mysterious 500 on someone's dashboard.
+
+`scripts/smoke.mjs` signs in with the demo accounts and walks the whole journey:
+post → see it nearby → accept → pickup code + photo → NGO drop-off code →
+delivered → notifications → watch reward → admin analytics → delete. It exits
+non-zero on the first failure, so it can run in CI. It expects
+`SEED_DEMO_DATA=true`.
 
 ### The single-project alternative
 
@@ -244,6 +270,7 @@ src/
 api/
   [...path].js        Vercel entry: every REST route
   socket.js           Vercel entry: Socket.IO over the raw upgrade bridge
+vercel.json           the rewrite that sends all of /api/* to the function
 test/api.test.js      integration tests (in-memory store)
 test/supabase.test.js mapper tests + an opt-in live run
 test/serverless.test.js  the Vercel shape, exercised locally
